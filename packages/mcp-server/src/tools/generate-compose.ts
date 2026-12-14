@@ -2,7 +2,7 @@ import { buildYaml } from '../../../../src/lib/yaml-builder';
 import { validate } from '../../../../src/lib/validator';
 import { PRESET_DEFAULTS } from '../../../../src/store/types';
 import type { PresetImageKey, ServiceNode, DependencyEdge, NetworkConfig, ServiceNodeData } from '../../../../src/store/types';
-import { RECOMMENDATION_DEFAULTS } from '../../../../src/data/recommendation-defaults';
+import { SERVICE_REGISTRY } from '../../../../src/data/service-registry';
 import graph from '../../../../src/data/recommendation-graph.json';
 import type { RecommendationGraph } from '../../../../src/lib/recommendation-types';
 
@@ -12,13 +12,30 @@ function generateNodeId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
-function resolveServiceConfig(name: string): { preset: PresetImageKey; data: Partial<ServiceNodeData> } {
+// Names used by the recommendation graph (and commonly typed by users) that differ
+// from the key of the matching service registry entry.
+const REGISTRY_KEY_ALIASES: Record<string, string> = {
+  mongo: 'mongodb',
+};
+
+export function resolveServiceConfig(name: string): { preset: PresetImageKey; data: Partial<ServiceNodeData> } {
   const presetKeys: PresetImageKey[] = ['nginx', 'postgres', 'redis', 'node', 'custom'];
   if (presetKeys.includes(name as PresetImageKey) && name !== 'custom') {
     return { preset: name as PresetImageKey, data: PRESET_DEFAULTS[name as PresetImageKey] };
   }
-  if (RECOMMENDATION_DEFAULTS[name]) {
-    return { preset: 'custom', data: RECOMMENDATION_DEFAULTS[name] };
+  // Same source the web app uses for recommended services (see addRecommendedNode)
+  const registryKey = REGISTRY_KEY_ALIASES[name] ?? name;
+  const registryEntry = SERVICE_REGISTRY.find((s) => s.key === registryKey);
+  if (registryEntry) {
+    return {
+      preset: registryEntry.preset,
+      data: {
+        image: registryEntry.image,
+        ports: registryEntry.ports,
+        volumes: registryEntry.volumes,
+        environment: registryEntry.environment,
+      },
+    };
   }
   return { preset: 'custom', data: { image: name, ports: [] } };
 }
