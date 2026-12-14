@@ -2,9 +2,10 @@ import { buildYaml } from '../../../../src/lib/yaml-builder';
 import { validate } from '../../../../src/lib/validator';
 import { PRESET_DEFAULTS } from '../../../../src/store/types';
 import type { PresetImageKey, ServiceNode, DependencyEdge, NetworkConfig, ServiceNodeData } from '../../../../src/store/types';
-import { RECOMMENDATION_DEFAULTS } from '../../../../src/data/recommendation-defaults';
+import { SERVICE_REGISTRY } from '../../../../src/data/service-registry';
 import graph from '../../../../src/data/recommendation-graph.json';
 import type { RecommendationGraph } from '../../../../src/lib/recommendation-types';
+import { dependencyDirection } from '../../../../src/lib/dependency-direction';
 
 const recGraph = graph as RecommendationGraph;
 
@@ -12,50 +13,71 @@ function generateNodeId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
-function resolveServiceConfig(name: string): { preset: PresetImageKey; data: Partial<ServiceNodeData> } {
+// Names used by the recommendation graph (and commonly typed by users) that differ
+// from the key of the matching service registry entry.
+const REGISTRY_KEY_ALIASES: Record<string, string> = {
+  mongo: 'mongodb',
+};
+
+export function resolveServiceConfig(name: string): { preset: PresetImageKey; data: Partial<ServiceNodeData> } {
   const presetKeys: PresetImageKey[] = ['nginx', 'postgres', 'redis', 'node', 'custom'];
   if (presetKeys.includes(name as PresetImageKey) && name !== 'custom') {
     return { preset: name as PresetImageKey, data: PRESET_DEFAULTS[name as PresetImageKey] };
   }
-  if (RECOMMENDATION_DEFAULTS[name]) {
-    return { preset: 'custom', data: RECOMMENDATION_DEFAULTS[name] };
+  // Same source the web app uses for recommended services (see addRecommendedNode)
+  const registryKey = REGISTRY_KEY_ALIASES[name] ?? name;
+  const registryEntry = SERVICE_REGISTRY.find((s) => s.key === registryKey);
+  if (registryEntry) {
+    return {
+      preset: registryEntry.preset,
+      data: {
+        image: registryEntry.image,
+        ports: registryEntry.ports,
+        volumes: registryEntry.volumes,
+        environment: registryEntry.environment,
+      },
+    };
   }
   return { preset: 'custom', data: { image: name, ports: [] } };
 }
 
-function autoDetectEdges(
+export function autoDetectEdges(
   serviceNames: string[],
   nodeMap: Map<string, string>,
 ): DependencyEdge[] {
   const edges: DependencyEdge[] = [];
   const nameSet = new Set(serviceNames);
+  // A pair can be recommended from both sides (node <-> postgres). Handle each
+  // unordered pair once so the result can never hold both directions.
+  const seenPairs = new Set<string>();
 
   for (const serviceName of serviceNames) {
     const entry = recGraph[serviceName];
     if (!entry) continue;
     for (const recommended of entry.recommends) {
-      if (nameSet.has(recommended)) {
-        const sourceId = nodeMap.get(recommended);
-        const targetId = nodeMap.get(serviceName);
-        if (sourceId && targetId) {
-          edges.push({
-            id: generateNodeId(),
-            source: sourceId,
-            target: targetId,
-            type: 'dependencyEdge',
-          });
-        }
+      if (recommended === serviceName || !nameSet.has(recommended)) continue;
+      const pairKey = [serviceName, recommended].sort().join('\u0000');
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+
+      const direction = dependencyDirection(serviceName, recommended);
+      if (direction === 'none') continue;
+      const dependency = direction === 'first-depends-on-second' ? recommended : serviceName;
+      const dependent = direction === 'first-depends-on-second' ? serviceName : recommended;
+      const sourceId = nodeMap.get(dependency);
+      const targetId = nodeMap.get(dependent);
+      if (sourceId && targetId) {
+        edges.push({
+          id: generateNodeId(),
+          source: sourceId,
+          target: targetId,
+          type: 'dependencyEdge',
+        });
       }
     }
   }
 
-  const seen = new Set<string>();
-  return edges.filter((e) => {
-    const key = `${e.source}-${e.target}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  return edges;
 }
 
 export interface GenerateComposeInput {

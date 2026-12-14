@@ -22,6 +22,11 @@ import type { DockerHubSearchResult, ServiceDefinition } from '../data/types';
 import { MAX_CANVAS_SERVICES, CANVAS_WARN_THRESHOLD } from './types';
 import { trackEvent, EVENTS } from '../lib/analytics/events';
 import { useToastStore } from './toast-store';
+import {
+  dependencyTier,
+  dependencyTierOfService,
+  directionBetweenTiers,
+} from '../lib/dependency-direction';
 
 function notifyCanvasLimit(nodeCount: number) {
   const { addToast } = useToastStore.getState();
@@ -237,17 +242,28 @@ export const useStore = create<AppStore>()(
             return n;
           });
 
-          const edgeId = generateId();
-          const newEdge: DependencyEdge = {
-            id: edgeId,
-            source: sourceNodeId,
-            target: id,
-            type: 'dependencyEdge',
-          };
+          // Edge convention: source is the dependency, target gets depends_on.
+          // Which of the two services depends on the other comes from the shared
+          // direction rule, not from which one happened to be selected.
+          const sourceNode = state.nodes.find((n) => n.id === sourceNodeId);
+          const direction = directionBetweenTiers(
+            sourceNode ? dependencyTierOfService(sourceNode.data) : null,
+            dependencyTier(key),
+          );
+          const newEdges: DependencyEdge[] = [];
+          if (direction !== 'none') {
+            const selectedDependsOnNew = direction === 'first-depends-on-second';
+            newEdges.push({
+              id: generateId(),
+              source: selectedDependsOnNew ? id : sourceNodeId,
+              target: selectedDependsOnNew ? sourceNodeId : id,
+              type: 'dependencyEdge',
+            });
+          }
 
           return {
             nodes: updatedNodes,
-            edges: [...state.edges, newEdge],
+            edges: [...state.edges, ...newEdges],
             networks: newNetworks,
           };
         });
