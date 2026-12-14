@@ -7,11 +7,18 @@ export const CANVAS_WARN_THRESHOLD = 40;
 export interface PortMapping {
   host: string;
   container: string;
+  /** Host interface the port is bound to, e.g. 127.0.0.1 */
+  hostIp?: string;
+  /** Protocol as written in the file (tcp, udp, ...) */
+  protocol?: string;
 }
 
 export interface VolumeMapping {
+  /** Empty for an anonymous volume */
   source: string;
   target: string;
+  /** Access mode as written in the file (ro, rw, z, ...) */
+  mode?: string;
 }
 
 export interface HealthcheckConfig {
@@ -30,8 +37,17 @@ export interface ServiceNodeData {
   ports: PortMapping[];
   volumes: VolumeMapping[];
   environment: Record<string, string>;
+  /** Variables listed without a value, which Compose takes from the host environment */
+  envPassthrough?: string[];
   healthcheck?: HealthcheckConfig;
   networks: string[];
+  /** Per-network options from the mapping form of `networks` (aliases, ipv4_address, ...) */
+  networkOptions?: Record<string, Record<string, unknown>>;
+  /**
+   * Service keys the canvas has no editor for (build, command, restart, env_file, ...).
+   * Kept exactly as imported and written back on export.
+   */
+  extra?: Record<string, unknown>;
 }
 
 export interface ServiceNode {
@@ -46,16 +62,24 @@ export interface DependencyEdge {
   source: string;
   target: string;
   type: 'dependencyEdge';
+  data?: {
+    /** Options from the long form of depends_on (condition, restart, required) */
+    dependsOn?: Record<string, unknown>;
+  };
 }
 
 export interface NetworkConfig {
   name: string;
   driver: 'bridge' | 'overlay' | 'host' | 'none';
+  /** Keys the canvas has no editor for (external, name, ipam, ...), kept as imported */
+  extra?: Record<string, unknown>;
 }
 
 export interface NamedVolume {
   name: string;
   driver?: string;
+  /** Keys the canvas has no editor for (external, name, driver_opts, ...), kept as imported */
+  extra?: Record<string, unknown>;
 }
 
 export type ValidationSeverity = 'error' | 'warning';
@@ -67,6 +91,16 @@ export interface ValidationIssue {
   message: string;
 }
 
+export interface ParseWarning {
+  /**
+   * 'not-imported': dropped. 'unknown-dependency': depends_on names a service that is
+   * not in the file. 'kept': carried over and exported unchanged, but not editable on the canvas.
+   */
+  code: 'not-imported' | 'unknown-dependency' | 'kept';
+  service?: string;
+  message: string;
+}
+
 export interface ParseResult {
   success: boolean;
   nodes: ServiceNode[];
@@ -74,6 +108,10 @@ export interface ParseResult {
   networks: NetworkConfig[];
   namedVolumes: NamedVolume[];
   errors: string[];
+  /** Parts of a successfully parsed file that could not be carried over */
+  warnings?: ParseWarning[];
+  /** Top-level keys other than services, networks and volumes (name, secrets, configs, x-...) */
+  topLevelExtra?: Record<string, unknown>;
 }
 
 export interface AppStore {
@@ -82,6 +120,8 @@ export interface AppStore {
   edges: DependencyEdge[];
   networks: NetworkConfig[];
   namedVolumes: NamedVolume[];
+  /** Top-level keys of an imported file that the canvas has no editor for, kept for export */
+  topLevelExtra?: Record<string, unknown>;
   selectedNodeId: string | null;
   validationIssues: ValidationIssue[];
 

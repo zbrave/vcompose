@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { ServiceNodeData } from '../../store/types';
+import { formatPortMapping } from '../../lib/compose-format';
 import { useStore } from '../../store';
 
 type ServiceNodeProps = NodeProps & { data: ServiceNodeData };
@@ -196,7 +197,7 @@ export function GlassServiceNode({ id, data, selected }: ServiceNodeProps) {
                 fontFamily: 'monospace',
               }}
             >
-              {p.host}:{p.container}
+              {formatPortMapping(p)}
             </span>
           ))}
         </div>

@@ -35,11 +35,12 @@ export function YamlOutput({ onClose }: YamlOutputProps = {}) {
   const edges = useStore((s) => s.edges);
   const networks = useStore((s) => s.networks);
   const namedVolumes = useStore((s) => s.namedVolumes);
+  const topLevelExtra = useStore((s) => s.topLevelExtra);
   const validationIssues = useStore((s) => s.validationIssues);
 
   const yaml = useMemo(
-    () => buildYaml({ nodes, edges, networks, namedVolumes }),
-    [nodes, edges, networks, namedVolumes],
+    () => buildYaml({ nodes, edges, networks, namedVolumes, topLevelExtra }),
+    [nodes, edges, networks, namedVolumes, topLevelExtra],
   );
 
   const hasErrors = validationIssues.some((i) => i.severity === 'error');
