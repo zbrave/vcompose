@@ -1,5 +1,6 @@
 import { stringify } from 'yaml';
 import type { AppStore } from '../store/types';
+import { healthcheckTestFromText } from './healthcheck-test';
 
 type BuildYamlInput = Pick<AppStore, 'nodes' | 'edges' | 'networks' | 'namedVolumes'>;
 
@@ -35,12 +36,17 @@ export function buildYaml(store: BuildYamlInput): string {
     // Healthcheck
     if (node.data.healthcheck) {
       const hc = node.data.healthcheck;
-      svc.healthcheck = {
-        test: ['CMD', ...hc.test.replace(/^CMD\s*/, '').split(/\s+/)],
-        interval: hc.interval,
-        timeout: hc.timeout,
-        retries: hc.retries,
-      };
+      const test = healthcheckTestFromText(hc.test);
+      svc.healthcheck =
+        test[0] === 'NONE'
+          ? { test }
+          : {
+              test,
+              interval: hc.interval,
+              timeout: hc.timeout,
+              retries: hc.retries,
+              ...(hc.startPeriod ? { start_period: hc.startPeriod } : {}),
+            };
     }
 
     // depends_on from edges

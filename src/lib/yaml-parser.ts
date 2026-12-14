@@ -1,5 +1,6 @@
 import { parse } from 'yaml';
 import { generateId } from './generate-id';
+import { healthcheckTestToText } from './healthcheck-test';
 import type {
   DependencyEdge,
   NamedVolume,
@@ -88,18 +89,15 @@ function parseEnvironment(env: unknown): Record<string, string> {
 function parseHealthcheck(hc: unknown): ServiceNodeData['healthcheck'] {
   if (!hc || typeof hc !== 'object') return undefined;
   const obj = hc as Record<string, unknown>;
-  let test = '';
-  if (Array.isArray(obj.test)) {
-    test = obj.test.join(' ');
-  } else if (typeof obj.test === 'string') {
-    test = obj.test;
-  }
+  // `disable: true` is the long way of writing `test: ["NONE"]`
+  const test = obj.disable === true ? 'NONE' : healthcheckTestToText(obj.test);
   if (!test) return undefined;
   return {
     test,
     interval: String(obj.interval ?? '30s'),
     timeout: String(obj.timeout ?? '10s'),
     retries: Number(obj.retries ?? 3),
+    ...(obj.start_period != null ? { startPeriod: String(obj.start_period) } : {}),
   };
 }
 

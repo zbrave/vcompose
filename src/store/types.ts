@@ -15,10 +15,15 @@ export interface VolumeMapping {
 }
 
 export interface HealthcheckConfig {
+  /**
+   * One-line form of the Compose `test` value: `CMD <args>` (exec form),
+   * `CMD-SHELL <command>` (shell form) or `NONE`. See lib/healthcheck-test.ts.
+   */
   test: string;
   interval: string;
   timeout: string;
   retries: number;
+  startPeriod?: string;
 }
 
 export type PresetImageKey = 'nginx' | 'postgres' | 'redis' | 'node' | 'custom';
