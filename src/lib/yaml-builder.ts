@@ -28,8 +28,10 @@ export function buildYaml(store: BuildYamlInput): string {
     }
 
     // Environment
-    if (Object.keys(node.data.environment).length > 0) {
-      svc.environment = { ...node.data.environment };
+    // Variables without a name are never valid in Compose, so they are left out
+    const envEntries = Object.entries(node.data.environment).filter(([key]) => key.trim() !== '');
+    if (envEntries.length > 0) {
+      svc.environment = Object.fromEntries(envEntries);
     }
 
     // Healthcheck
