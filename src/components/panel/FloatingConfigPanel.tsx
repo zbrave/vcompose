@@ -324,6 +324,10 @@ export function FloatingConfigPanel() {
                   value={d.healthcheck.test}
                   onChange={(e) => updateHC({ test: e.target.value })}
                 />
+                <p className="text-[11px] leading-tight text-text-muted">
+                  <code>CMD</code> runs the arguments directly, <code>CMD-SHELL</code> runs the
+                  command in a shell (needed for <code>||</code>, pipes, <code>$VAR</code>).
+                </p>
                 <div className="flex gap-2">
                   <div className="flex-1">
                     <span className="text-xs text-text-muted">interval</span>
