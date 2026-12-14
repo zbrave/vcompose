@@ -33,6 +33,7 @@ export function HeaderBar({ onSearchClick }: HeaderBarProps) {
       edges: [],
       networks: [],
       namedVolumes: [],
+      topLevelExtra: {},
       selectedNodeId: null,
       validationIssues: [],
     });

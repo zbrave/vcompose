@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useStore } from '../../store';
 import { parseYaml } from '../../lib/yaml-parser';
 import type { ParseResult } from '../../store/types';
-import { importWarningLines } from '../../lib/import-warnings';
+import { importKeptLines, importWarningLines } from '../../lib/import-warnings';
 
 interface ImportModalProps {
   onClose: () => void;
@@ -59,6 +59,17 @@ export function ImportModal({ onClose }: ImportModalProps) {
               >
                 <div className="mb-1 font-medium">These parts of the file will not be imported:</div>
                 {importWarningLines(pendingResult).map((line, i) => (
+                  <div key={i}>{line}</div>
+                ))}
+              </div>
+            )}
+            {pendingResult && importKeptLines(pendingResult).length > 0 && (
+              <div
+                data-testid="import-kept"
+                className="mb-2 max-h-32 overflow-y-auto rounded border border-subtle bg-elevated p-2 text-xs text-text-secondary"
+              >
+                <div className="mb-1 font-medium">Settings without an editor here stay in the exported file:</div>
+                {importKeptLines(pendingResult).map((line, i) => (
                   <div key={i}>{line}</div>
                 ))}
               </div>

@@ -262,6 +262,7 @@ export const useStore = create<AppStore>()(
           edges: result.edges,
           networks: result.networks,
           namedVolumes: result.namedVolumes,
+          topLevelExtra: result.topLevelExtra ?? {},
           selectedNodeId: null,
           validationIssues: [],
         });
@@ -423,6 +424,7 @@ export const useStore = create<AppStore>()(
         edges: state.edges,
         networks: state.networks,
         namedVolumes: state.namedVolumes,
+        topLevelExtra: state.topLevelExtra,
       }),
       equality: (pastState, currentState) =>
         JSON.stringify(pastState) === JSON.stringify(currentState),
@@ -436,6 +438,7 @@ export const useStore = create<AppStore>()(
         edges: state.edges,
         networks: state.networks,
         namedVolumes: state.namedVolumes,
+        topLevelExtra: state.topLevelExtra,
       }),
     },
   ),

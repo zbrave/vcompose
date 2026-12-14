@@ -212,18 +212,50 @@ function parseEnvPassthrough(env: unknown): string[] {
 function parseServiceNetworks(networks: unknown, warn: Warn): string[] {
   if (networks === undefined || networks === null) return [];
   if (Array.isArray(networks)) return networks.map(String);
-  if (isRecord(networks)) {
-    // Mapping form: network name -> options (aliases, ipv4_address, ...)
-    const withOptions = Object.entries(networks)
-      .filter(([, cfg]) => isRecord(cfg) && Object.keys(cfg).length > 0)
-      .map(([name]) => name);
-    if (withOptions.length > 0) {
-      warn(`Network options (such as aliases) for ${withOptions.map((n) => `'${n}'`).join(', ')} were not imported.`);
-    }
-    return Object.keys(networks);
-  }
+  // Mapping form: network name -> options (aliases, ipv4_address, ...)
+  if (isRecord(networks)) return Object.keys(networks);
   warn('networks is in an unsupported form and was not imported.');
   return [];
+}
+
+/** Options given per network in the mapping form of a service's `networks`. */
+function parseNetworkOptions(networks: unknown): Record<string, Record<string, unknown>> {
+  const result: Record<string, Record<string, unknown>> = {};
+  if (!isRecord(networks)) return result;
+  for (const [name, cfg] of Object.entries(networks)) {
+    if (isRecord(cfg) && Object.keys(cfg).length > 0) result[name] = cfg;
+  }
+  return result;
+}
+
+const MODELLED_SERVICE_KEYS = new Set([
+  'image',
+  'ports',
+  'volumes',
+  'environment',
+  'healthcheck',
+  'networks',
+  'depends_on',
+]);
+const MODELLED_TOP_LEVEL_KEYS = new Set(['services', 'networks', 'volumes']);
+
+/** Everything in `source` except the keys the canvas has its own fields for. */
+function pickExtra(source: Record<string, unknown>, modelled: Set<string>): Record<string, unknown> {
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (!modelled.has(key)) extra[key] = value;
+  }
+  return extra;
+}
+
+function listKeys(keys: string[]): string {
+  if (keys.length <= 1) return keys.join('');
+  return `${keys.slice(0, -1).join(', ')} and ${keys[keys.length - 1]}`;
+}
+
+function keptMessage(keys: string[]): string {
+  const verb = keys.length === 1 ? 'is' : 'are';
+  return `${listKeys(keys)} ${verb} kept as written but cannot be edited on the canvas.`;
 }
 
 function parseHealthcheck(hc: unknown): ServiceNodeData['healthcheck'] {
@@ -256,7 +288,8 @@ export function parseYaml(yamlString: string): ParseResult {
 
   let doc: Record<string, unknown>;
   try {
-    doc = parse(yamlString) as Record<string, unknown>;
+    // merge: true resolves "<<: *anchor" so shared blocks land on the service itself
+    doc = parse(yamlString, { merge: true }) as Record<string, unknown>;
   } catch (e) {
     return { ...empty, errors: [`Invalid YAML syntax: ${(e as Error).message}`] };
   }
@@ -322,6 +355,30 @@ function buildResult(doc: Record<string, unknown>, empty: ParseResult): ParseRes
     const envPassthrough = parseEnvPassthrough(svc.environment);
     if (envPassthrough.length > 0) data.envPassthrough = envPassthrough;
 
+    // Keys the canvas has no editor for travel along untouched
+    const kept: string[] = [];
+    const extra = pickExtra(svc, MODELLED_SERVICE_KEYS);
+    if (Object.keys(extra).length > 0) {
+      data.extra = extra;
+      kept.push(...Object.keys(extra));
+    }
+    const networkOptions = parseNetworkOptions(svc.networks);
+    if (Object.keys(networkOptions).length > 0) {
+      data.networkOptions = networkOptions;
+      kept.push('network options');
+    }
+    if (
+      isRecord(svc.depends_on) &&
+      Object.entries(svc.depends_on).some(
+        ([dep, options]) => dep in services && isRecord(options) && Object.keys(options).length > 0,
+      )
+    ) {
+      kept.push('depends_on conditions');
+    }
+    if (kept.length > 0) {
+      warnings.push({ code: 'kept', service: name, message: keptMessage(kept) });
+    }
+
     nodes.push({
       id,
       type: 'serviceNode',
@@ -351,12 +408,17 @@ function buildResult(doc: Record<string, unknown>, empty: ParseResult): ParseRes
     for (const dep of deps) {
       const sourceId = nameToId.get(dep);
       if (sourceId) {
-        edges.push({
+        const edge: DependencyEdge = {
           id: generateId(),
           source: sourceId,
           target: targetId,
           type: 'dependencyEdge',
-        });
+        };
+        const options = isRecord(svc.depends_on) ? svc.depends_on[dep] : undefined;
+        if (isRecord(options) && Object.keys(options).length > 0) {
+          edge.data = { dependsOn: options };
+        }
+        edges.push(edge);
       } else {
         warnings.push({
           code: 'unknown-dependency',
@@ -373,10 +435,16 @@ function buildResult(doc: Record<string, unknown>, empty: ParseResult): ParseRes
   if (docNetworks && typeof docNetworks === 'object') {
     for (const [name, cfg] of Object.entries(docNetworks)) {
       const driver = (cfg?.driver as string) ?? 'bridge';
-      networks.push({
+      const network: NetworkConfig = {
         name,
         driver: driver as NetworkConfig['driver'],
-      });
+      };
+      const extra = isRecord(cfg) ? pickExtra(cfg, new Set(['driver'])) : {};
+      if (Object.keys(extra).length > 0) {
+        network.extra = extra;
+        warnings.push({ code: 'kept', message: `Network '${name}': ${keptMessage(Object.keys(extra))}` });
+      }
+      networks.push(network);
     }
   }
 
@@ -385,11 +453,25 @@ function buildResult(doc: Record<string, unknown>, empty: ParseResult): ParseRes
   const docVolumes = doc.volumes as Record<string, Record<string, unknown>> | undefined;
   if (docVolumes && typeof docVolumes === 'object') {
     for (const [name, cfg] of Object.entries(docVolumes)) {
-      namedVolumes.push({
+      const volume: NamedVolume = {
         name,
         driver: (cfg?.driver as string) ?? 'local',
-      });
+      };
+      const extra = isRecord(cfg) ? pickExtra(cfg, new Set(['driver'])) : {};
+      if (Object.keys(extra).length > 0) {
+        volume.extra = extra;
+        warnings.push({ code: 'kept', message: `Volume '${name}': ${keptMessage(Object.keys(extra))}` });
+      }
+      namedVolumes.push(volume);
     }
+  }
+
+  // Top-level keys such as name, secrets, configs and x-* extensions
+  const topLevelExtra = pickExtra(doc, MODELLED_TOP_LEVEL_KEYS);
+  // "version" is obsolete and says nothing about the stack, so it needs no notice
+  const noteworthy = Object.keys(topLevelExtra).filter((key) => key !== 'version');
+  if (noteworthy.length > 0) {
+    warnings.push({ code: 'kept', message: `Top level: ${keptMessage(noteworthy)}` });
   }
 
   return {
@@ -400,5 +482,6 @@ function buildResult(doc: Record<string, unknown>, empty: ParseResult): ParseRes
     namedVolumes,
     errors: [],
     warnings,
+    ...(Object.keys(topLevelExtra).length > 0 && { topLevelExtra }),
   };
 }

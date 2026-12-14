@@ -41,6 +41,13 @@ export interface ServiceNodeData {
   envPassthrough?: string[];
   healthcheck?: HealthcheckConfig;
   networks: string[];
+  /** Per-network options from the mapping form of `networks` (aliases, ipv4_address, ...) */
+  networkOptions?: Record<string, Record<string, unknown>>;
+  /**
+   * Service keys the canvas has no editor for (build, command, restart, env_file, ...).
+   * Kept exactly as imported and written back on export.
+   */
+  extra?: Record<string, unknown>;
 }
 
 export interface ServiceNode {
@@ -55,16 +62,24 @@ export interface DependencyEdge {
   source: string;
   target: string;
   type: 'dependencyEdge';
+  data?: {
+    /** Options from the long form of depends_on (condition, restart, required) */
+    dependsOn?: Record<string, unknown>;
+  };
 }
 
 export interface NetworkConfig {
   name: string;
   driver: 'bridge' | 'overlay' | 'host' | 'none';
+  /** Keys the canvas has no editor for (external, name, ipam, ...), kept as imported */
+  extra?: Record<string, unknown>;
 }
 
 export interface NamedVolume {
   name: string;
   driver?: string;
+  /** Keys the canvas has no editor for (external, name, driver_opts, ...), kept as imported */
+  extra?: Record<string, unknown>;
 }
 
 export type ValidationSeverity = 'error' | 'warning';
@@ -77,8 +92,11 @@ export interface ValidationIssue {
 }
 
 export interface ParseWarning {
-  /** 'unknown-dependency': depends_on names a service that is not in the file */
-  code: 'not-imported' | 'unknown-dependency';
+  /**
+   * 'not-imported': dropped. 'unknown-dependency': depends_on names a service that is
+   * not in the file. 'kept': carried over and exported unchanged, but not editable on the canvas.
+   */
+  code: 'not-imported' | 'unknown-dependency' | 'kept';
   service?: string;
   message: string;
 }
@@ -92,6 +110,8 @@ export interface ParseResult {
   errors: string[];
   /** Parts of a successfully parsed file that could not be carried over */
   warnings?: ParseWarning[];
+  /** Top-level keys other than services, networks and volumes (name, secrets, configs, x-...) */
+  topLevelExtra?: Record<string, unknown>;
 }
 
 export interface AppStore {
@@ -100,6 +120,8 @@ export interface AppStore {
   edges: DependencyEdge[];
   networks: NetworkConfig[];
   namedVolumes: NamedVolume[];
+  /** Top-level keys of an imported file that the canvas has no editor for, kept for export */
+  topLevelExtra?: Record<string, unknown>;
   selectedNodeId: string | null;
   validationIssues: ValidationIssue[];
 

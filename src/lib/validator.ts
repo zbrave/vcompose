@@ -66,7 +66,7 @@ export function validate(store: ValidateInput): ValidationIssue[] {
   // Per-node rules
   for (const node of nodes) {
     // Rule 4: Empty image
-    if (!node.data.image) {
+    if (!node.data.image && !(node.data.extra && 'build' in node.data.extra)) {
       issues.push({
         severity: 'warning',
         nodeId: node.id,

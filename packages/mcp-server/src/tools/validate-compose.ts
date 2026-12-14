@@ -32,7 +32,9 @@ export async function handleValidateCompose(
 
   // What the parser could not carry over. A depends_on that names a missing
   // service makes the file invalid for Compose; the rest is only a notice.
-  const parseIssues = (parseResult.warnings ?? []).map((w) => ({
+  const parseIssues = (parseResult.warnings ?? [])
+    .filter((w) => w.code !== 'kept')
+    .map((w) => ({
     severity: w.code === 'unknown-dependency' ? 'error' : 'warning',
     message: w.service ? `${w.service}: ${w.message}` : w.message,
     ...(w.code === 'unknown-dependency' && { field: 'depends_on' }),

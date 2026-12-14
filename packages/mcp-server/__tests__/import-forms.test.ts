@@ -17,12 +17,20 @@ describe('validate-compose with forms the parser used to drop', () => {
 
   it('passes on other gaps as warnings without failing the file', async () => {
     const yaml =
-      'services:\n  web:\n    image: nginx\n    networks:\n      backend:\n        aliases: [db]\nnetworks:\n  backend:\n';
+      'services:\n  web:\n    image: nginx\n    volumes:\n      - type: tmpfs\n        target: /tmp\n';
     const result = await handleValidateCompose({ yaml });
     expect(result.valid).toBe(true);
     expect(
-      result.issues.some((i) => i.severity === 'warning' && i.message.includes('aliases')),
+      result.issues.some((i) => i.severity === 'warning' && i.message.includes('tmpfs')),
     ).toBe(true);
+  });
+
+  it('does not report settings that are kept as issues', async () => {
+    const yaml =
+      'services:\n  web:\n    image: nginx\n    restart: always\n    networks:\n      backend:\n        aliases: [db]\nnetworks:\n  backend:\n';
+    const result = await handleValidateCompose({ yaml });
+    expect(result.valid).toBe(true);
+    expect(result.issues).toEqual([]);
   });
 
   it('returns an error instead of throwing for an empty or malformed service', async () => {

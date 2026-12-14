@@ -27,7 +27,7 @@ function notifyImportWarnings(result: ParseResult) {
 
 export function AISidebar() {
   const { config, isLoading, error, setProvider, setApiKey, setModel, setBaseUrl, setLoading, setError } = useAIStore();
-  const { nodes, edges, networks, namedVolumes, importCompose } = useStore();
+  const { nodes, edges, networks, namedVolumes, topLevelExtra, importCompose } = useStore();
   const [prompt, setPrompt] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [customModel, setCustomModel] = useState(false);
@@ -98,7 +98,7 @@ export function AISidebar() {
     setError(null);
 
     try {
-      const currentYaml = buildYaml({ nodes, edges, networks, namedVolumes });
+      const currentYaml = buildYaml({ nodes, edges, networks, namedVolumes, topLevelExtra });
       const result = await optimizeCompose(currentYaml, prompt, config);
 
       if (result.success) {

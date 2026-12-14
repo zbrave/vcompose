@@ -198,13 +198,18 @@ describe('service networks', () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it('attaches the service and reports options it cannot keep', () => {
-    const yaml = service('    networks:\n      backend:\n        aliases:\n          - db\n');
+  it('attaches the service and keeps the options of each network', () => {
+    const yaml = service(
+      '    networks:\n      backend:\n        aliases:\n          - db\n      frontend:\n',
+    );
     const result = parseYaml(yaml);
-    expect(result.nodes[0].data.networks).toEqual(['backend']);
-    expect(importWarningLines(result)).toEqual([
-      "web: Network options (such as aliases) for 'backend' were not imported.",
-    ]);
+    expect(result.nodes[0].data.networks).toEqual(['backend', 'frontend']);
+    expect(result.nodes[0].data.networkOptions).toEqual({ backend: { aliases: ['db'] } });
+    expect(importWarningLines(result)).toEqual([]);
+    expect(roundTrip(yaml).services.web.networks).toEqual({
+      backend: { aliases: ['db'] },
+      frontend: null,
+    });
   });
 });
 
