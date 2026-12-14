@@ -7,11 +7,18 @@ export const CANVAS_WARN_THRESHOLD = 40;
 export interface PortMapping {
   host: string;
   container: string;
+  /** Host interface the port is bound to, e.g. 127.0.0.1 */
+  hostIp?: string;
+  /** Protocol as written in the file (tcp, udp, ...) */
+  protocol?: string;
 }
 
 export interface VolumeMapping {
+  /** Empty for an anonymous volume */
   source: string;
   target: string;
+  /** Access mode as written in the file (ro, rw, z, ...) */
+  mode?: string;
 }
 
 export interface HealthcheckConfig {
@@ -30,6 +37,8 @@ export interface ServiceNodeData {
   ports: PortMapping[];
   volumes: VolumeMapping[];
   environment: Record<string, string>;
+  /** Variables listed without a value, which Compose takes from the host environment */
+  envPassthrough?: string[];
   healthcheck?: HealthcheckConfig;
   networks: string[];
 }
@@ -67,6 +76,13 @@ export interface ValidationIssue {
   message: string;
 }
 
+export interface ParseWarning {
+  /** 'unknown-dependency': depends_on names a service that is not in the file */
+  code: 'not-imported' | 'unknown-dependency';
+  service?: string;
+  message: string;
+}
+
 export interface ParseResult {
   success: boolean;
   nodes: ServiceNode[];
@@ -74,6 +90,8 @@ export interface ParseResult {
   networks: NetworkConfig[];
   namedVolumes: NamedVolume[];
   errors: string[];
+  /** Parts of a successfully parsed file that could not be carried over */
+  warnings?: ParseWarning[];
 }
 
 export interface AppStore {

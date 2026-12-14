@@ -7,6 +7,9 @@ import { buildYaml } from '../../lib/yaml-builder';
 import type { AIProviderKey } from '../../lib/ai/ai-types';
 import { PROVIDER_MODELS } from '../../lib/ai/ai-types';
 import { trackEvent, EVENTS } from '../../lib/analytics/events';
+import { importWarningSummary } from '../../lib/import-warnings';
+import { useToastStore } from '../../store/toast-store';
+import type { ParseResult } from '../../store/types';
 
 const PROVIDERS: { key: AIProviderKey; label: string }[] = [
   { key: 'openai', label: 'OpenAI' },
@@ -16,6 +19,11 @@ const PROVIDERS: { key: AIProviderKey; label: string }[] = [
 ];
 
 const SKIP_GENERATE_CONFIRM_KEY = 'vdc-skip-generate-confirm';
+
+function notifyImportWarnings(result: ParseResult) {
+  const summary = importWarningSummary(result);
+  if (summary) useToastStore.getState().addToast(summary, 'warning');
+}
 
 export function AISidebar() {
   const { config, isLoading, error, setProvider, setApiKey, setModel, setBaseUrl, setLoading, setError } = useAIStore();
@@ -32,21 +40,29 @@ export function AISidebar() {
     setLoading(true);
     setError(null);
 
-    const result = await generateCompose(prompt, config);
+    let success = false;
+    try {
+      const result = await generateCompose(prompt, config);
+      success = result.success;
 
-    if (result.success) {
-      const parseResult = parseYaml(result.yaml);
-      if (parseResult.success) {
-        importCompose(parseResult);
+      if (result.success) {
+        const parseResult = parseYaml(result.yaml);
+        if (parseResult.success) {
+          importCompose(parseResult);
+          notifyImportWarnings(parseResult);
+        } else {
+          setError('AI returned invalid YAML: ' + parseResult.errors[0]);
+        }
       } else {
-        setError('AI returned invalid YAML: ' + parseResult.errors[0]);
+        setError(result.error ?? 'Unknown error');
       }
-    } else {
-      setError(result.error ?? 'Unknown error');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unknown error');
+    } finally {
+      // Always leave the loading state, whatever went wrong above
+      setLoading(false);
     }
-
-    setLoading(false);
-    trackEvent(EVENTS.AI_GENERATE, { provider: config.provider, success: result.success });
+    trackEvent(EVENTS.AI_GENERATE, { provider: config.provider, success });
   }, [prompt, config, setLoading, setError, importCompose]);
 
   async function handleGenerate() {
@@ -81,21 +97,26 @@ export function AISidebar() {
     setLoading(true);
     setError(null);
 
-    const currentYaml = buildYaml({ nodes, edges, networks, namedVolumes });
-    const result = await optimizeCompose(currentYaml, prompt, config);
+    try {
+      const currentYaml = buildYaml({ nodes, edges, networks, namedVolumes });
+      const result = await optimizeCompose(currentYaml, prompt, config);
 
-    if (result.success) {
-      const parseResult = parseYaml(result.yaml);
-      if (parseResult.success) {
-        importCompose(parseResult);
+      if (result.success) {
+        const parseResult = parseYaml(result.yaml);
+        if (parseResult.success) {
+          importCompose(parseResult);
+          notifyImportWarnings(parseResult);
+        } else {
+          setError('AI returned invalid YAML: ' + parseResult.errors[0]);
+        }
       } else {
-        setError('AI returned invalid YAML: ' + parseResult.errors[0]);
+        setError(result.error ?? 'Unknown error');
       }
-    } else {
-      setError(result.error ?? 'Unknown error');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unknown error');
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   }
 
   return (

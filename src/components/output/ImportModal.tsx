@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useStore } from '../../store';
 import { parseYaml } from '../../lib/yaml-parser';
 import type { ParseResult } from '../../store/types';
+import { importWarningLines } from '../../lib/import-warnings';
 
 interface ImportModalProps {
   onClose: () => void;
@@ -51,6 +52,17 @@ export function ImportModal({ onClose }: ImportModalProps) {
 
         {showConfirm && (
           <div className="mt-3 rounded-lg border border-accent/30 bg-accent/10 p-3">
+            {pendingResult && importWarningLines(pendingResult).length > 0 && (
+              <div
+                data-testid="import-warnings"
+                className="mb-2 max-h-32 overflow-y-auto rounded border border-[var(--warning)]/30 bg-[var(--warning)]/10 p-2 text-xs text-[var(--warning)]"
+              >
+                <div className="mb-1 font-medium">These parts of the file will not be imported:</div>
+                {importWarningLines(pendingResult).map((line, i) => (
+                  <div key={i}>{line}</div>
+                ))}
+              </div>
+            )}
             <p className="mb-2 text-sm text-accent">This will replace the current canvas. Continue?</p>
             <div className="flex justify-end gap-2">
               <button

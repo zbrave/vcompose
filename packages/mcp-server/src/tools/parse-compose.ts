@@ -1,4 +1,6 @@
 import { parseYaml } from '../../../../src/lib/yaml-parser';
+import { formatPortMapping } from '../../../../src/lib/compose-format';
+import { importWarningLines } from '../../../../src/lib/import-warnings';
 
 export interface ParseComposeInput {
   yaml: string;
@@ -19,6 +21,8 @@ export interface ParseComposeOutput {
   networks: Array<{ name: string; driver: string }>;
   volumes: Array<{ name: string }>;
   errors: string[];
+  /** Parts of the file that were read but could not be carried over */
+  warnings: string[];
 }
 
 export async function handleParseCompose(
@@ -28,7 +32,7 @@ export async function handleParseCompose(
   const result = parseYaml(yaml);
 
   if (!result.success) {
-    return { success: false, services: [], networks: [], volumes: [], errors: result.errors };
+    return { success: false, services: [], networks: [], volumes: [], errors: result.errors, warnings: [] };
   }
 
   const services: ParsedService[] = result.nodes.map((node) => {
@@ -43,7 +47,7 @@ export async function handleParseCompose(
     return {
       name: node.data.serviceName,
       image: node.data.image,
-      ports: node.data.ports.map((p) => `${p.host}:${p.container}`),
+      ports: node.data.ports.map(formatPortMapping),
       environment: { ...node.data.environment },
       dependsOn: deps,
       networks: [...node.data.networks],
@@ -56,5 +60,6 @@ export async function handleParseCompose(
     networks: result.networks.map((n) => ({ name: n.name, driver: n.driver })),
     volumes: result.namedVolumes.map((v) => ({ name: v.name })),
     errors: [],
+    warnings: importWarningLines(result),
   };
 }

@@ -1,3 +1,4 @@
+import { formatPortMapping, formatVolumeMapping, isHostPath } from './compose-format';
 import { stringify } from 'yaml';
 import type { AppStore } from '../store/types';
 
@@ -19,12 +20,12 @@ export function buildYaml(store: BuildYamlInput): string {
 
     // Ports
     if (node.data.ports.length > 0) {
-      svc.ports = node.data.ports.map((p) => `${p.host}:${p.container}`);
+      svc.ports = node.data.ports.map(formatPortMapping);
     }
 
     // Volumes
     if (node.data.volumes.length > 0) {
-      svc.volumes = node.data.volumes.map((v) => `${v.source}:${v.target}`);
+      svc.volumes = node.data.volumes.map(formatVolumeMapping);
     }
 
     // Environment
@@ -61,7 +62,17 @@ export function buildYaml(store: BuildYamlInput): string {
       svc.networks = [...node.data.networks];
     }
 
-    services[node.data.serviceName] = svc;
+    // Variables without a value are taken from the host environment by Compose
+    const passthrough = (node.data.envPassthrough ?? []).filter((key) => key !== '');
+    if (passthrough.length > 0) {
+      const env: Record<string, unknown> = { ...((svc.environment as Record<string, unknown>) ?? {}) };
+      for (const key of passthrough) {
+        if (!(key in env)) env[key] = null;
+      }
+      svc.environment = env;
+    }
+
+    services[node.data.serviceName] = orderServiceKeys(svc);
   }
 
   // Build document
@@ -84,7 +95,7 @@ export function buildYaml(store: BuildYamlInput): string {
   // Detect named volumes from service volume mappings
   for (const node of nodes) {
     for (const vol of node.data.volumes) {
-      if (!vol.source.includes('/') && !vol.source.startsWith('.')) {
+      if (vol.source && !isHostPath(vol.source)) {
         allNamedVols.add(vol.source);
       }
     }
@@ -104,6 +115,20 @@ export function buildYaml(store: BuildYamlInput): string {
     doc.volumes = vols;
   }
 
-  const yaml = stringify(doc, { lineWidth: 0 });
+  const yaml = stringify(doc, { lineWidth: 0, nullStr: '' });
   return `# Generated with VCompose — https://vcompose.aydar.tr\n${yaml}`;
+}
+
+const SERVICE_KEY_ORDER = ['image', 'ports', 'volumes', 'environment', 'healthcheck', 'depends_on', 'networks'];
+
+/** Keeps service keys in one fixed order, whatever order they were filled in. */
+function orderServiceKeys(svc: Record<string, unknown>): Record<string, unknown> {
+  const ordered: Record<string, unknown> = {};
+  for (const key of SERVICE_KEY_ORDER) {
+    if (key in svc) ordered[key] = svc[key];
+  }
+  for (const key of Object.keys(svc)) {
+    if (!(key in ordered)) ordered[key] = svc[key];
+  }
+  return ordered;
 }

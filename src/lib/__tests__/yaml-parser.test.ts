@@ -40,7 +40,7 @@ services:
     expect(result.nodes[0].data.ports).toEqual([{ host: '8080', container: '80' }]);
   });
 
-  it('strips protocol from ports', () => {
+  it('keeps the protocol separate from the port numbers', () => {
     const yaml = `
 services:
   web:
@@ -49,7 +49,7 @@ services:
       - "80:80/tcp"
 `;
     const result = parseYaml(yaml);
-    expect(result.nodes[0].data.ports).toEqual([{ host: '80', container: '80' }]);
+    expect(result.nodes[0].data.ports).toEqual([{ host: '80', container: '80', protocol: 'tcp' }]);
   });
 
   it('parses volumes', () => {
