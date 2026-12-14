@@ -63,6 +63,18 @@ export function validate(store: ValidateInput): ValidationIssue[] {
     }
   }
 
+  // Rule 7: depends_on cycles (Compose refuses to start such a project)
+  for (const cycle of findDependencyCycles(nodes, edges)) {
+    const names = cycle.map((id) => nodes.find((n) => n.id === id)?.data.serviceName ?? id);
+    const chain = [...names, names[0]].join(' -> ');
+    issues.push({
+      severity: 'error',
+      nodeId: cycle[0],
+      field: 'depends_on',
+      message: `Circular depends_on: ${chain}. Remove one of these dependencies.`,
+    });
+  }
+
   // Per-node rules
   for (const node of nodes) {
     // Rule 4: Empty image
@@ -97,4 +109,116 @@ export function validate(store: ValidateInput): ValidationIssue[] {
   }
 
   return issues;
+}
+
+/**
+ * Finds services that depend on each other in a loop.
+ * An edge means "target depends on source". Returns one entry for every service
+ * that is part of a loop: the shortest loop through that service, starting with it,
+ * in dependency order (each service depends on the next one, the last on the first).
+ */
+export function findDependencyCycles(
+  nodes: ValidateInput['nodes'],
+  edges: ValidateInput['edges'],
+): string[][] {
+  const ids = new Set(nodes.map((n) => n.id));
+  // dependent -> its dependencies
+  const dependsOn = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (!ids.has(edge.source) || !ids.has(edge.target)) continue;
+    const list = dependsOn.get(edge.target) ?? [];
+    if (!list.includes(edge.source)) list.push(edge.source);
+    dependsOn.set(edge.target, list);
+  }
+
+  // Tarjan's strongly connected components, iterative to stay safe on deep chains.
+  let counter = 0;
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const components: string[][] = [];
+
+  for (const start of ids) {
+    if (index.has(start)) continue;
+    const work: Array<{ id: string; next: number }> = [{ id: start, next: 0 }];
+    index.set(start, counter);
+    low.set(start, counter);
+    counter++;
+    stack.push(start);
+    onStack.add(start);
+
+    while (work.length > 0) {
+      const frame = work[work.length - 1];
+      const deps = dependsOn.get(frame.id) ?? [];
+      if (frame.next < deps.length) {
+        const dep = deps[frame.next++];
+        if (!index.has(dep)) {
+          index.set(dep, counter);
+          low.set(dep, counter);
+          counter++;
+          stack.push(dep);
+          onStack.add(dep);
+          work.push({ id: dep, next: 0 });
+        } else if (onStack.has(dep)) {
+          low.set(frame.id, Math.min(low.get(frame.id)!, index.get(dep)!));
+        }
+        continue;
+      }
+      work.pop();
+      const parent = work[work.length - 1];
+      if (parent) {
+        low.set(parent.id, Math.min(low.get(parent.id)!, low.get(frame.id)!));
+      }
+      if (low.get(frame.id) === index.get(frame.id)) {
+        const component: string[] = [];
+        let member: string;
+        do {
+          member = stack.pop()!;
+          onStack.delete(member);
+          component.push(member);
+        } while (member !== frame.id);
+        components.push(component);
+      }
+    }
+  }
+
+  const cycles: string[][] = [];
+  for (const component of components) {
+    const selfLoop = component.length === 1 && (dependsOn.get(component[0]) ?? []).includes(component[0]);
+    if (component.length < 2 && !selfLoop) continue;
+    const members = new Set(component);
+    for (const id of [...component].sort()) {
+      cycles.push(shortestCycleThrough(id, members, dependsOn));
+    }
+  }
+  return cycles;
+}
+
+/** Shortest loop that starts at `start` and stays inside one loop group. */
+function shortestCycleThrough(
+  start: string,
+  members: Set<string>,
+  dependsOn: Map<string, string[]>,
+): string[] {
+  const previous = new Map<string, string>();
+  const queue = [start];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const dep of dependsOn.get(current) ?? []) {
+      if (!members.has(dep)) continue;
+      if (dep === start) {
+        const path: string[] = [];
+        for (let at: string | undefined = current; at !== undefined && at !== start; at = previous.get(at)) {
+          path.unshift(at);
+        }
+        return [start, ...path];
+      }
+      if (!previous.has(dep)) {
+        previous.set(dep, current);
+        queue.push(dep);
+      }
+    }
+  }
+  return [start];
 }

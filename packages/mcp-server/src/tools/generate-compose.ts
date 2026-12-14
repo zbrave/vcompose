@@ -5,6 +5,7 @@ import type { PresetImageKey, ServiceNode, DependencyEdge, NetworkConfig, Servic
 import { SERVICE_REGISTRY } from '../../../../src/data/service-registry';
 import graph from '../../../../src/data/recommendation-graph.json';
 import type { RecommendationGraph } from '../../../../src/lib/recommendation-types';
+import { dependencyDirection } from '../../../../src/lib/dependency-direction';
 
 const recGraph = graph as RecommendationGraph;
 
@@ -40,39 +41,43 @@ export function resolveServiceConfig(name: string): { preset: PresetImageKey; da
   return { preset: 'custom', data: { image: name, ports: [] } };
 }
 
-function autoDetectEdges(
+export function autoDetectEdges(
   serviceNames: string[],
   nodeMap: Map<string, string>,
 ): DependencyEdge[] {
   const edges: DependencyEdge[] = [];
   const nameSet = new Set(serviceNames);
+  // A pair can be recommended from both sides (node <-> postgres). Handle each
+  // unordered pair once so the result can never hold both directions.
+  const seenPairs = new Set<string>();
 
   for (const serviceName of serviceNames) {
     const entry = recGraph[serviceName];
     if (!entry) continue;
     for (const recommended of entry.recommends) {
-      if (nameSet.has(recommended)) {
-        const sourceId = nodeMap.get(recommended);
-        const targetId = nodeMap.get(serviceName);
-        if (sourceId && targetId) {
-          edges.push({
-            id: generateNodeId(),
-            source: sourceId,
-            target: targetId,
-            type: 'dependencyEdge',
-          });
-        }
+      if (recommended === serviceName || !nameSet.has(recommended)) continue;
+      const pairKey = [serviceName, recommended].sort().join('\u0000');
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+
+      const direction = dependencyDirection(serviceName, recommended);
+      if (direction === 'none') continue;
+      const dependency = direction === 'first-depends-on-second' ? recommended : serviceName;
+      const dependent = direction === 'first-depends-on-second' ? serviceName : recommended;
+      const sourceId = nodeMap.get(dependency);
+      const targetId = nodeMap.get(dependent);
+      if (sourceId && targetId) {
+        edges.push({
+          id: generateNodeId(),
+          source: sourceId,
+          target: targetId,
+          type: 'dependencyEdge',
+        });
       }
     }
   }
 
-  const seen = new Set<string>();
-  return edges.filter((e) => {
-    const key = `${e.source}-${e.target}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  return edges;
 }
 
 export interface GenerateComposeInput {
