@@ -6,6 +6,7 @@ import { useStore } from '../../store';
 import type { PortMapping, VolumeMapping, HealthcheckConfig } from '../../store/types';
 import { ImageSearchInput } from './ImageSearchInput';
 import { RecommendationList } from './RecommendationList';
+import { EnvironmentEditor } from './EnvironmentEditor';
 
 export function FloatingConfigPanel() {
   const selectedNodeId = useStore((s) => s.selectedNodeId);
@@ -50,24 +51,6 @@ export function FloatingConfigPanel() {
   };
   const addVolume = () => update({ volumes: [...d.volumes, { source: '', target: '' }] });
   const removeVolume = (idx: number) => update({ volumes: d.volumes.filter((_, i) => i !== idx) });
-
-  // Env helpers
-  const updateEnvKey = (oldKey: string, newKey: string) => {
-    const env = { ...d.environment };
-    const val = env[oldKey];
-    delete env[oldKey];
-    env[newKey] = val;
-    update({ environment: env });
-  };
-  const updateEnvVal = (key: string, val: string) => {
-    update({ environment: { ...d.environment, [key]: val } });
-  };
-  const addEnv = () => update({ environment: { ...d.environment, '': '' } });
-  const removeEnv = (key: string) => {
-    const env = { ...d.environment };
-    delete env[key];
-    update({ environment: env });
-  };
 
   // Healthcheck helpers
   const toggleHealthcheck = () => {
@@ -234,41 +217,12 @@ export function FloatingConfigPanel() {
           <div className="h-px bg-gradient-to-r from-transparent via-accent/30 to-transparent" />
 
           {/* Environment */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className={labelCls + ' mb-0'}>Environment</label>
-              <button
-                onClick={addEnv}
-                className="text-xs text-accent hover:opacity-75 transition-opacity"
-              >
-                + Add
-              </button>
-            </div>
-            {Object.entries(d.environment).map(([key, val], i) => (
-              <div key={i} className="flex items-center gap-1 mb-1">
-                <input
-                  value={key}
-                  onChange={(e) => updateEnvKey(key, e.target.value)}
-                  placeholder="KEY"
-                  className="w-0 flex-1 rounded border border-subtle bg-elevated px-2 py-1 text-sm text-text-primary placeholder-text-muted focus:border-accent focus:outline-none font-mono"
-                />
-                <span className="text-text-muted text-xs">=</span>
-                <input
-                  value={val}
-                  onChange={(e) => updateEnvVal(key, e.target.value)}
-                  placeholder="value"
-                  className="w-0 flex-1 rounded border border-subtle bg-elevated px-2 py-1 text-sm text-text-primary placeholder-text-muted focus:border-accent focus:outline-none font-mono"
-                />
-                <button
-                  onClick={() => removeEnv(key)}
-                  className="text-xs text-text-muted hover:text-red-400 transition-colors"
-                  aria-label="Remove env var"
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
-          </div>
+          <EnvironmentEditor
+            key={selectedNode.id}
+            environment={d.environment}
+            onChange={(environment) => update({ environment })}
+            labelClassName={labelCls}
+          />
 
           {/* Networks */}
           {networks.length > 0 && (
