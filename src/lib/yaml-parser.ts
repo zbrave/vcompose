@@ -5,6 +5,7 @@ import type {
   NamedVolume,
   NetworkConfig,
   ParseResult,
+  ParseWarning,
   PortMapping,
   PresetImageKey,
   ServiceNode,
@@ -28,35 +29,142 @@ function detectPreset(image: string): PresetImageKey {
   return 'custom';
 }
 
-function parsePorts(ports: unknown): PortMapping[] {
-  if (!Array.isArray(ports)) return [];
+type Warn = (message: string) => void;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parsePortString(raw: string): PortMapping | null {
+  let str = raw.trim();
+  if (!str) return null;
+  let protocol: string | undefined;
+  const protocolMatch = str.match(/\/(\w+)$/);
+  if (protocolMatch) {
+    protocol = protocolMatch[1];
+    str = str.slice(0, protocolMatch.index);
+  }
+
+  // [ip:][host:]container, where the ip may be an IPv6 address in brackets
+  let hostIp: string | undefined;
+  if (str.startsWith('[')) {
+    const close = str.indexOf(']');
+    if (close === -1 || str[close + 1] !== ':') return null;
+    hostIp = str.slice(0, close + 1);
+    str = str.slice(close + 2);
+  }
+  const parts = str.split(':');
+  if (parts.length > 2) {
+    if (hostIp !== undefined) return null;
+    hostIp = parts.slice(0, -2).join(':');
+    parts.splice(0, parts.length - 2);
+  }
+
+  let mapping: PortMapping;
+  if (parts.length === 2) {
+    mapping = { host: parts[0], container: parts[1] };
+  } else if (hostIp !== undefined) {
+    // "ip::container" is covered above; "[ip]:container" has no host port
+    mapping = { host: '', container: parts[0] };
+  } else {
+    mapping = { host: parts[0], container: parts[0] };
+  }
+  if (!mapping.container) return null;
+  if (hostIp) mapping.hostIp = hostIp;
+  if (protocol) mapping.protocol = protocol;
+  return mapping;
+}
+
+function parsePorts(ports: unknown, warn: Warn = () => {}): PortMapping[] {
+  if (ports === undefined || ports === null) return [];
+  if (!Array.isArray(ports)) {
+    warn('ports is not a list and was not imported.');
+    return [];
+  }
   const result: PortMapping[] = [];
   for (const p of ports) {
-    const str = String(p).replace(/\/\w+$/, ''); // strip protocol like /tcp
-    const parts = str.split(':');
-    if (parts.length === 2) {
-      result.push({ host: parts[0], container: parts[1] });
-    } else if (parts.length === 1) {
-      result.push({ host: parts[0], container: parts[0] });
+    if (isRecord(p)) {
+      // Long syntax: target, published, protocol, host_ip
+      if (p.target === undefined || p.target === null) {
+        warn('A port entry without a target was not imported.');
+        continue;
+      }
+      const mapping: PortMapping = {
+        host: p.published === undefined || p.published === null ? '' : String(p.published),
+        container: String(p.target),
+      };
+      if (p.host_ip) mapping.hostIp = String(p.host_ip);
+      if (p.protocol) mapping.protocol = String(p.protocol);
+      result.push(mapping);
+      continue;
+    }
+    if (typeof p !== 'string' && typeof p !== 'number') {
+      warn('A port entry in an unsupported form was not imported.');
+      continue;
+    }
+    const mapping = parsePortString(String(p));
+    if (mapping) {
+      result.push(mapping);
+    } else {
+      warn(`Port '${String(p)}' was not imported.`);
     }
   }
   return result;
 }
 
-function parseVolumes(volumes: unknown): VolumeMapping[] {
-  if (!Array.isArray(volumes)) return [];
+/** Splits "source:target:mode" on ':' without breaking Windows drive letters (C:\data). */
+function splitVolumeSpec(spec: string): string[] {
+  const raw = spec.split(':');
+  const parts: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const next = raw[i + 1];
+    if (/^[A-Za-z]$/.test(raw[i]) && next !== undefined && /^[\\/]/.test(next)) {
+      parts.push(`${raw[i]}:${next}`);
+      i++;
+    } else {
+      parts.push(raw[i]);
+    }
+  }
+  return parts;
+}
+
+function parseVolumes(volumes: unknown, warn: Warn = () => {}): VolumeMapping[] {
+  if (volumes === undefined || volumes === null) return [];
+  if (!Array.isArray(volumes)) {
+    warn('volumes is not a list and was not imported.');
+    return [];
+  }
   const result: VolumeMapping[] = [];
   for (const v of volumes) {
     if (typeof v === 'string') {
-      const parts = v.split(':');
-      if (parts.length >= 2) {
+      const parts = splitVolumeSpec(v);
+      if (parts.length === 1 && parts[0]) {
+        // Anonymous volume: only the path inside the container
+        result.push({ source: '', target: parts[0] });
+      } else if (parts.length === 2 && parts[0] && parts[1]) {
         result.push({ source: parts[0], target: parts[1] });
+      } else if (parts.length === 3 && parts[0] && parts[1]) {
+        const mapping: VolumeMapping = { source: parts[0], target: parts[1] };
+        if (parts[2]) mapping.mode = parts[2];
+        result.push(mapping);
+      } else {
+        warn(`Volume '${v}' was not imported.`);
       }
-    } else if (v && typeof v === 'object') {
-      const obj = v as Record<string, string>;
-      if (obj.source && obj.target) {
-        result.push({ source: obj.source, target: obj.target });
+    } else if (isRecord(v)) {
+      // Long syntax: type, source, target, read_only
+      const type = v.type === undefined ? undefined : String(v.type);
+      if (!v.target || (type !== undefined && type !== 'volume' && type !== 'bind')) {
+        warn(`A volume entry${type ? ` of type '${type}'` : ''} was not imported.`);
+        continue;
       }
+      const mapping: VolumeMapping = {
+        source: v.source ? String(v.source) : '',
+        target: String(v.target),
+      };
+      if (v.read_only === true && mapping.source) mapping.mode = 'ro';
+      result.push(mapping);
+    } else {
+      warn('A volume entry in an unsupported form was not imported.');
     }
   }
   return result;
@@ -78,11 +186,44 @@ function parseEnvironment(env: unknown): Record<string, string> {
   if (typeof env === 'object') {
     const result: Record<string, string> = {};
     for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
-      result[k] = String(v ?? '');
+      if (v === null || v === undefined) continue; // pass-through, see parseEnvPassthrough
+      result[k] = String(v);
     }
     return result;
   }
   return {};
+}
+
+/** Variables listed without a value ("- DEBUG" or "DEBUG:"), taken from the host environment. */
+function parseEnvPassthrough(env: unknown): string[] {
+  if (Array.isArray(env)) {
+    return env
+      .map((item) => String(item).trim())
+      .filter((item) => item !== '' && !item.includes('='));
+  }
+  if (isRecord(env)) {
+    return Object.entries(env)
+      .filter(([, v]) => v === null || v === undefined)
+      .map(([k]) => k);
+  }
+  return [];
+}
+
+function parseServiceNetworks(networks: unknown, warn: Warn): string[] {
+  if (networks === undefined || networks === null) return [];
+  if (Array.isArray(networks)) return networks.map(String);
+  if (isRecord(networks)) {
+    // Mapping form: network name -> options (aliases, ipv4_address, ...)
+    const withOptions = Object.entries(networks)
+      .filter(([, cfg]) => isRecord(cfg) && Object.keys(cfg).length > 0)
+      .map(([name]) => name);
+    if (withOptions.length > 0) {
+      warn(`Network options (such as aliases) for ${withOptions.map((n) => `'${n}'`).join(', ')} were not imported.`);
+    }
+    return Object.keys(networks);
+  }
+  warn('networks is in an unsupported form and was not imported.');
+  return [];
 }
 
 function parseHealthcheck(hc: unknown): ServiceNodeData['healthcheck'] {
@@ -124,9 +265,31 @@ export function parseYaml(yamlString: string): ParseResult {
     return { ...empty, errors: ['Invalid YAML: not an object'] };
   }
 
-  const services = doc.services as Record<string, Record<string, unknown>> | undefined;
-  if (!services || typeof services !== 'object') {
+  try {
+    return buildResult(doc, empty);
+  } catch (e) {
+    // Unexpected shapes must end up as an error message, never as an exception.
+    return { ...empty, errors: [`Could not read this file: ${(e as Error).message}`] };
+  }
+}
+
+function buildResult(doc: Record<string, unknown>, empty: ParseResult): ParseResult {
+  const rawServices = doc.services;
+  if (!isRecord(rawServices)) {
     return { ...empty, errors: ['No services found'] };
+  }
+
+  const warnings: ParseWarning[] = [];
+  const services: Record<string, Record<string, unknown>> = {};
+  for (const [name, body] of Object.entries(rawServices)) {
+    if (body === null || body === undefined) {
+      // "web:" with nothing under it
+      services[name] = {};
+    } else if (isRecord(body)) {
+      services[name] = body;
+    } else {
+      return { ...empty, errors: [`Service '${name}' must be a mapping of settings.`] };
+    }
   }
 
   const serviceNames = Object.keys(services);
@@ -144,17 +307,20 @@ export function parseYaml(yamlString: string): ParseResult {
     const col = i % 3;
     const row = Math.floor(i / 3);
 
+    const warn: Warn = (message) => warnings.push({ code: 'not-imported', service: name, message });
     const image = String(svc.image ?? '');
     const data: ServiceNodeData = {
       serviceName: name,
       image,
       preset: detectPreset(image),
-      ports: parsePorts(svc.ports),
-      volumes: parseVolumes(svc.volumes),
+      ports: parsePorts(svc.ports, warn),
+      volumes: parseVolumes(svc.volumes, warn),
       environment: parseEnvironment(svc.environment),
       healthcheck: parseHealthcheck(svc.healthcheck),
-      networks: Array.isArray(svc.networks) ? svc.networks.map(String) : [],
+      networks: parseServiceNetworks(svc.networks, warn),
     };
+    const envPassthrough = parseEnvPassthrough(svc.environment);
+    if (envPassthrough.length > 0) data.envPassthrough = envPassthrough;
 
     nodes.push({
       id,
@@ -174,6 +340,12 @@ export function parseYaml(yamlString: string): ParseResult {
       deps = svc.depends_on.map(String);
     } else if (svc.depends_on && typeof svc.depends_on === 'object') {
       deps = Object.keys(svc.depends_on as object);
+    } else if (svc.depends_on !== undefined && svc.depends_on !== null) {
+      warnings.push({
+        code: 'not-imported',
+        service: name,
+        message: 'depends_on is in an unsupported form and was not imported.',
+      });
     }
 
     for (const dep of deps) {
@@ -184,6 +356,12 @@ export function parseYaml(yamlString: string): ParseResult {
           source: sourceId,
           target: targetId,
           type: 'dependencyEdge',
+        });
+      } else {
+        warnings.push({
+          code: 'unknown-dependency',
+          service: name,
+          message: `depends_on references '${dep}', which is not a service in this file. The dependency was not imported.`,
         });
       }
     }
@@ -221,5 +399,6 @@ export function parseYaml(yamlString: string): ParseResult {
     networks,
     namedVolumes,
     errors: [],
+    warnings,
   };
 }
