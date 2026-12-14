@@ -56,7 +56,7 @@ function buildServiceNode(
 export const useStore = create<AppStore>()(
   persist(
     temporal(
-    (set) => ({
+    (set, get) => ({
       // State
       nodes: [],
       edges: [],
@@ -146,6 +146,15 @@ export const useStore = create<AppStore>()(
       },
 
       updateNetwork: (oldName: string, network: NetworkConfig) => {
+        // Reject renames to an empty name or onto another existing network:
+        // either would merge networks or export an unnamed one.
+        const isRename = oldName !== network.name;
+        if (
+          isRename &&
+          (network.name.trim() === '' || get().networks.some((n) => n.name === network.name))
+        ) {
+          return;
+        }
         set((state) => ({
           networks: state.networks.map((n) => (n.name === oldName ? network : n)),
           nodes:
